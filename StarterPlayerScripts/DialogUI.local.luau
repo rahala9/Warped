@@ -228,14 +228,16 @@ local function layoutPanel()
 	local dividerY = 38 + npcTextHeight + 12
 	divider.Position = UDim2.new(0, 14, 0, dividerY)
 
-	local optionsY = dividerY + 12
-	optionsFrame.Position = UDim2.new(0, 14, 0, optionsY)
-
-	-- Wait for options layout
-	task.wait()
-
-	local optionsHeight = optionsFrame.AbsoluteSize.Y
-	local totalHeight = optionsY + optionsHeight + 30 -- padding at bottom
+	local totalHeight
+	if optionsFrame.Visible then
+		local optionsY = dividerY + 12
+		optionsFrame.Position = UDim2.new(0, 14, 0, optionsY)
+		-- Wait for options layout
+		task.wait()
+		totalHeight = optionsY + optionsFrame.AbsoluteSize.Y + 30
+	else
+		totalHeight = dividerY + 18
+	end
 
 	panel.Size = UDim2.new(0, PANEL_WIDTH, 0, totalHeight)
 end
@@ -372,6 +374,9 @@ local function openDialog(payload)
 	npcNameLabel.Text = payload.npcDisplayName or payload.npcId or "???"
 	currentFullText = payload.npcText or ""
 
+	local hasOptions = payload.options and #payload.options > 0
+	divider.Visible = hasOptions
+	optionsFrame.Visible = hasOptions
 	buildOptions(payload.options)
 	-- Lay out the complete text while it is hidden, then reveal graphemes. This
 	-- prevents typed lines from outrunning the panel's clipped height.

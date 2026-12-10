@@ -198,6 +198,11 @@ function onPlayerHit(player,damage,enemyName,damageType,hitContext)
 				deathReason = EffectsDef[damageType].Deaths[math.random(#EffectsDef[damageType].Deaths)]
 			end
 		end
+		-- Ambient NPC dialog can reference the player's most recent demise without
+		-- coupling itself to the health service's internal state.
+		player:SetAttribute("LastDeathReason", deathReason)
+		player:SetAttribute("LastDeathEnemy", enemyName or "")
+		player:SetAttribute("LastDeathDamageType", damageType or "")
 		--signal to show death screen
 		showDeathUIEvent:FireClient(player,true,deathReason)
 		

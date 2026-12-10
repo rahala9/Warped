@@ -28,6 +28,16 @@ local EffectQueryService = require(
 
 local DialogService = {}
 
+local DialogStartedEvent = Instance.new("BindableEvent")
+DialogStartedEvent.Name = "DialogStarted"
+local DialogEndedEvent = Instance.new("BindableEvent")
+DialogEndedEvent.Name = "DialogEnded"
+
+-- Server-only lifecycle signals used by systems such as roaming NPCs. Keeping
+-- these here avoids coupling DialogService to any particular NPC controller.
+DialogService.DialogStarted = DialogStartedEvent.Event
+DialogService.DialogEnded = DialogEndedEvent.Event
+
 local ActiveDialogs = {} -- [Player] = { npcId, currentNodeId, dialogDef }
 local QuestService = nil
 
@@ -57,6 +67,7 @@ local function openRestrictionDialog(player, npcId, displayName, message)
 		currentNodeId = "restricted",
 		dialogDef = restrictedDefinition,
 	}
+	DialogStartedEvent:Fire(player, npcId)
 	DialogRemotes.GetRemoteEvent("DialogOpened"):FireClient(player, {
 		npcId = npcId,
 		npcDisplayName = restrictedDefinition.displayName,
@@ -186,6 +197,7 @@ function DialogService:OpenDialog(player, npcId)
 		currentNodeId = rootNodeId,
 		dialogDef = dialogDef,
 	}
+	DialogStartedEvent:Fire(player, npcId)
 
 	-- Run node entry actions
 	local context = buildContext(player, npcId)
@@ -262,9 +274,11 @@ function DialogService:SelectOption(player, optionIndex)
 end
 
 function DialogService:CloseDialog(player)
-	if ActiveDialogs[player] then
+	local active = ActiveDialogs[player]
+	if active then
 		ActiveDialogs[player] = nil
 		DialogRemotes.GetRemoteEvent("DialogClosed"):FireClient(player)
+		DialogEndedEvent:Fire(player, active.npcId)
 	end
 end
 
@@ -280,6 +294,57 @@ function DialogService:ShowRestrictionDialog(player, npcId, displayName, message
 		displayName or "Shopkeeper",
 		message or "You cannot do that right now."
 	)
+end
+
+-- Shows a temporary, response-free line through the normal dialog UI. This is
+-- intended for ambient NPC remarks and monologues rather than conversations.
+-- Extra payload fields let the owning client animate the speaking NPC.
+function DialogService:ShowMonologue(player, npcId, displayName, message, duration, metadata)
+	if self:IsInDialog(player) or type(message) ~= "string" or message == "" then
+		return false
+	end
+
+	local allowed = EffectQueryService.CanPerform(player, "NPCInteraction")
+	if not allowed then
+		return false
+	end
+
+	duration = math.max(2, tonumber(duration) or 5)
+	metadata = if type(metadata) == "table" then metadata else {}
+
+	local active = {
+		npcId = npcId or "AmbientMonologue",
+		currentNodeId = "monologue",
+		dialogDef = {
+			npcId = npcId or "AmbientMonologue",
+			displayName = displayName or npcId or "???",
+			nodes = {},
+		},
+		monologue = true,
+	}
+	ActiveDialogs[player] = active
+	DialogStartedEvent:Fire(player, active.npcId)
+
+	DialogRemotes.GetRemoteEvent("DialogOpened"):FireClient(player, {
+		npcId = active.npcId,
+		npcDisplayName = displayName or npcId or "???",
+		nodeId = "monologue",
+		npcText = message,
+		options = {},
+		monologue = true,
+		duration = duration,
+		speechDuration = metadata.speechDuration or duration,
+		sourceModel = metadata.sourceModel,
+		speaker = metadata.speaker,
+	})
+
+	task.delay(duration, function()
+		if ActiveDialogs[player] == active then
+			self:CloseDialog(player)
+		end
+	end)
+
+	return true
 end
 
 function DialogService:RequestDialog(player, npcId)
@@ -315,7 +380,11 @@ function DialogService:Init(questService)
 	end)
 
 	Players.PlayerRemoving:Connect(function(player)
+		local active = ActiveDialogs[player]
 		ActiveDialogs[player] = nil
+		if active then
+			DialogEndedEvent:Fire(player, active.npcId)
+		end
 	end)
 end
 
